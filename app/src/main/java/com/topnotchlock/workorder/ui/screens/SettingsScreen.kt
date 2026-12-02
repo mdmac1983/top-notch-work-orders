@@ -1,247 +1,274 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@file:OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 
 package com.topnotchlock.workorder.ui.screens
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.topnotchlock.workorder.data.CHANGELOG
-import com.topnotchlock.workorder.data.Company
+import com.topnotchlock.workorder.data.ChangelogEntry
 import com.topnotchlock.workorder.ui.MainViewModel
+import com.topnotchlock.workorder.ui.components.AdaptiveSheets
+import com.topnotchlock.workorder.ui.components.ClipboardScreen
+import com.topnotchlock.workorder.ui.components.FormField
+import com.topnotchlock.workorder.ui.components.Gap
+import com.topnotchlock.workorder.ui.components.LocalSnackbar
+import com.topnotchlock.workorder.ui.components.Note
+import com.topnotchlock.workorder.ui.components.OdometerText
+import com.topnotchlock.workorder.ui.components.OrionButton
+import com.topnotchlock.workorder.ui.components.OrionButtonStyle
+import com.topnotchlock.workorder.ui.components.OrionIconButton
+import com.topnotchlock.workorder.ui.components.PaperRow
+import com.topnotchlock.workorder.ui.components.PaperRule
+import com.topnotchlock.workorder.ui.components.PaperSheet
+import com.topnotchlock.workorder.ui.components.ScrollBody
+import com.topnotchlock.workorder.ui.components.SectionLabel
+import com.topnotchlock.workorder.ui.components.SegmentedChoice
+import com.topnotchlock.workorder.ui.components.StampBadge
+import com.topnotchlock.workorder.ui.components.SwitchRow
+import com.topnotchlock.workorder.ui.nav.Routes
+import com.topnotchlock.workorder.ui.theme.AccentColor
+import com.topnotchlock.workorder.ui.theme.Orion
+import com.topnotchlock.workorder.ui.theme.TextSize
+import com.topnotchlock.workorder.ui.theme.ThemeMode
+import kotlinx.coroutines.launch
 
 @Composable
-fun SettingsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
+fun SettingsScreen(viewModel: MainViewModel, onEditCompany: (String) -> Unit) {
     val context = LocalContext.current
+    val colors = Orion.colors
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
     val generator = viewModel.woNumberGenerator
-    var prefix by remember { mutableStateOf(generator.prefix) }
-    var nextNumber by remember { mutableStateOf(generator.nextNumber.toString()) }
-    var saved by remember { mutableStateOf(false) }
-    var showAddCompany by remember { mutableStateOf(false) }
-    var editingCompany by remember { mutableStateOf<Company?>(null) }
-    var showChangelog by remember { mutableStateOf(false) }
+    val appearance = viewModel.appearance
     val companies = viewModel.companies
+
+    var prefix by rememberSaveable { mutableStateOf(generator.prefix) }
+    var nextNumber by rememberSaveable { mutableStateOf(generator.nextNumber.toString()) }
+    var showAllVersions by rememberSaveable { mutableStateOf(false) }
+
     val versionName = remember {
-        runCatching {
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName
-        }.getOrNull() ?: CHANGELOG.firstOrNull()?.version ?: "?"
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull()
+            ?: CHANGELOG.firstOrNull()?.version ?: "?"
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Settings") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            }
-        )
-    }) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .padding(16.dp)
-                .fillMaxSize()
-        ) {
-            Text("Companies", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "If you run more than one business, add each one here with its own name and " +
-                    "phone number. Pick which one to bill a work order under from the dropdown on " +
-                    "the Review screen - it controls the name and phone printed in the PDF header. " +
-                    "The starred company is the default for new work orders.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(12.dp))
-            companies.forEach { company ->
-                ListItem(
-                    headlineContent = { Text(company.name) },
-                    supportingContent = { Text(company.phone.ifBlank { "No phone number set" }) },
-                    leadingContent = {
-                        IconButton(onClick = { viewModel.setDefaultCompany(company.id) }) {
-                            if (company.id == viewModel.defaultCompanyId) {
-                                Icon(Icons.Filled.Star, contentDescription = "Default company")
-                            } else {
-                                Icon(Icons.Filled.StarBorder, contentDescription = "Set as default")
+    ClipboardScreen(title = "Settings") {
+        ScrollBody {
+            AdaptiveSheets(
+                sheets = listOf(
+                    // ---- Company profiles ----
+                    {
+                        PaperSheet(stacked = true) {
+                            SectionLabel("Company profiles")
+                            Gap()
+                            Note(
+                                "Each profile has its own name, phone, address and logo, and all of it prints in the " +
+                                    "work order header. Pick the profile per work order on the Review screen. The " +
+                                    "starred profile is the default for new work orders."
+                            )
+                            Gap(4.dp)
+                            companies.forEach { company ->
+                                val isDefault = company.id == viewModel.defaultCompanyId
+                                PaperRow(
+                                    title = company.name,
+                                    subtitle = company.summary(),
+                                    leading = {
+                                        OrionIconButton(
+                                            icon = if (isDefault) Icons.Filled.Star else Icons.Filled.StarBorder,
+                                            contentDescription = if (isDefault) "${company.name} is the default" else "Make ${company.name} the default",
+                                            onClick = { viewModel.setDefaultCompany(company.id) },
+                                            tint = if (isDefault) colors.accent else colors.inkTertiary
+                                        )
+                                    },
+                                    showChevron = true,
+                                    onClick = { onEditCompany(company.id) }
+                                )
+                                PaperRule()
                             }
-                        }
-                    },
-                    trailingContent = {
-                        if (companies.size > 1) {
-                            IconButton(onClick = { viewModel.deleteCompany(company.id) }) {
-                                Icon(Icons.Filled.Delete, contentDescription = "Delete ${company.name}")
-                            }
-                        }
-                    },
-                    modifier = Modifier.clickable { editingCompany = company }
-                )
-                HorizontalDivider()
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { showAddCompany = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("+ Add another company")
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 20.dp))
-
-            Text("Work Order Numbering", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Work orders are numbered as PREFIX-NUMBER (e.g. TNL-1001) and count up " +
-                    "automatically each time you start a new work order.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(16.dp))
-            OutlinedTextField(
-                value = prefix,
-                onValueChange = { prefix = it; saved = false },
-                label = { Text("Prefix") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = nextNumber,
-                onValueChange = { nextNumber = it.filter { c -> c.isDigit() }; saved = false },
-                label = { Text("Next work order number") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = {
-                    generator.prefix = prefix
-                    nextNumber.toIntOrNull()?.let { generator.nextNumber = it }
-                    saved = true
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Save") }
-            if (saved) {
-                Spacer(Modifier.height(8.dp))
-                Text("Saved.", style = MaterialTheme.typography.bodySmall)
-            }
-
-            HorizontalDivider(Modifier.padding(vertical = 20.dp))
-
-            Text("About", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Text("Version $versionName", style = MaterialTheme.typography.bodyMedium)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { showChangelog = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("What's new")
-            }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-
-    if (showChangelog) {
-        AlertDialog(
-            onDismissRequest = { showChangelog = false },
-            title = { Text("What's new") },
-            text = {
-                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                    CHANGELOG.forEachIndexed { index, entry ->
-                        Text(
-                            "Version ${entry.version} - ${entry.date}",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        entry.notes.forEach { note ->
-                            Text(
-                                "- $note",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(bottom = 4.dp)
+                            Gap(12.dp)
+                            OrionButton(
+                                text = "Add company profile",
+                                onClick = { onEditCompany(Routes.NEW_COMPANY) },
+                                style = OrionButtonStyle.Secondary,
+                                icon = Icons.Filled.Add,
+                                modifier = Modifier.fillMaxWidth()
                             )
                         }
-                        if (index != CHANGELOG.lastIndex) {
-                            Spacer(Modifier.height(12.dp))
-                            HorizontalDivider()
-                            Spacer(Modifier.height(12.dp))
+                    },
+                    // ---- Numbering ----
+                    {
+                        PaperSheet {
+                            SectionLabel("Work order numbering")
+                            Gap()
+                            Note("Work orders are numbered PREFIX-NUMBER and count up automatically each time you start one.")
+                            Gap()
+                            Text("NEXT WORK ORDER #", style = Orion.type.label, color = colors.inkSecondary)
+                            OdometerText(
+                                listOf(prefix.trim(), nextNumber.ifBlank { "0" }).filter { it.isNotEmpty() }.joinToString("-")
+                            )
+                            FormField(label = "Prefix", value = prefix, onValueChange = { prefix = it.take(12) })
+                            FormField(
+                                label = "Next work order number",
+                                value = nextNumber,
+                                onValueChange = { text -> nextNumber = text.filter { it.isDigit() }.take(9) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                            )
+                            Gap(10.dp)
+                            val changed = prefix != generator.prefix || nextNumber != generator.nextNumber.toString()
+                            OrionButton(
+                                text = "Save numbering",
+                                onClick = {
+                                    generator.prefix = prefix.trim()
+                                    nextNumber.toIntOrNull()?.let { generator.nextNumber = it }
+                                    prefix = generator.prefix
+                                    nextNumber = generator.nextNumber.toString()
+                                    viewModel.refreshWoPreview()
+                                    scope.launch { snackbar.showSnackbar("Numbering saved. Next: ${viewModel.nextWoNumberPreview}") }
+                                },
+                                enabled = changed && nextNumber.toIntOrNull() != null,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    },
+                    // ---- Appearance ----
+                    {
+                        PaperSheet {
+                            SectionLabel("Appearance")
+                            Gap(10.dp)
+                            Text("THEME", style = Orion.type.label, color = colors.inkSecondary)
+                            Gap(6.dp)
+                            SegmentedChoice(
+                                options = ThemeMode.entries,
+                                selected = appearance.themeMode,
+                                label = { it.label },
+                                onSelect = { viewModel.updateAppearance(appearance.copy(themeMode = it)) }
+                            )
+                            Gap(14.dp)
+                            Text("ACCENT COLOR  •  ${appearance.accent.label.uppercase()}", style = Orion.type.label, color = colors.inkSecondary)
+                            Gap(6.dp)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                AccentColor.entries.forEach { accent ->
+                                    val isSelected = accent == appearance.accent
+                                    val swatch = if (colors.isDark) accent.dark else accent.light
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .selectable(selected = isSelected, role = Role.RadioButton) {
+                                                viewModel.updateAppearance(appearance.copy(accent = accent))
+                                            }
+                                            .semantics { contentDescription = accent.label },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            Modifier
+                                                .size(if (isSelected) 40.dp else 34.dp)
+                                                .background(swatch, CircleShape)
+                                                .border(if (isSelected) 3.dp else 1.dp, if (isSelected) colors.ink else colors.rule, CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(Icons.Filled.Check, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(20.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Gap(14.dp)
+                            Text("TEXT SIZE", style = Orion.type.label, color = colors.inkSecondary)
+                            Gap(6.dp)
+                            SegmentedChoice(
+                                options = TextSize.entries,
+                                selected = appearance.textSize,
+                                label = { it.label },
+                                onSelect = { viewModel.updateAppearance(appearance.copy(textSize = it)) }
+                            )
+                            Gap()
+                            SwitchRow(
+                                title = "Animated background",
+                                subtitle = "A slow sweep of light across the clipboard",
+                                checked = appearance.ambientMotion,
+                                onCheckedChange = { viewModel.updateAppearance(appearance.copy(ambientMotion = it)) }
+                            )
+                        }
+                    },
+                    // ---- About / What's new ----
+                    {
+                        PaperSheet {
+                            SectionLabel("About", trailing = { StampBadge("v$versionName", color = colors.ink, rotation = 0f) })
+                            Gap()
+                            Note(
+                                "Top Notch Lock Work Orders. Check the version here after installing an update to " +
+                                    "confirm you're on the latest build."
+                            )
+                            Gap(10.dp)
+                            Column(Modifier.animateContentSize()) {
+                                val entries = if (showAllVersions) CHANGELOG else CHANGELOG.take(1)
+                                entries.forEach { entry -> ChangelogBlock(entry) }
+                            }
+                            OrionButton(
+                                text = if (showAllVersions) "Show latest only" else "What's new in earlier versions",
+                                onClick = { showAllVersions = !showAllVersions },
+                                style = OrionButtonStyle.Plain,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showChangelog = false }) { Text("Close") }
-            }
-        )
-    }
-
-    if (showAddCompany) {
-        CompanyDialog(
-            title = "Add a company",
-            initial = null,
-            onDismiss = { showAddCompany = false },
-            onSave = { name, phone ->
-                val id = viewModel.newCompanyId(name)
-                viewModel.saveCompany(Company(id = id, name = name, phone = phone))
-                showAddCompany = false
-            }
-        )
-    }
-    editingCompany?.let { company ->
-        CompanyDialog(
-            title = "Edit company",
-            initial = company,
-            onDismiss = { editingCompany = null },
-            onSave = { name, phone ->
-                viewModel.saveCompany(company.copy(name = name, phone = phone))
-                editingCompany = null
-            }
-        )
+                ),
+                minColumnWidth = 360.dp,
+                maxColumns = 2
+            )
+        }
     }
 }
 
 @Composable
-private fun CompanyDialog(
-    title: String,
-    initial: Company?,
-    onDismiss: () -> Unit,
-    onSave: (name: String, phone: String) -> Unit
-) {
-    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
-    var phone by remember { mutableStateOf(initial?.phone.orEmpty()) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Company name") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Phone number") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(
-                onClick = { if (name.isNotBlank()) onSave(name.trim(), phone.trim()) },
-                enabled = name.isNotBlank()
-            ) { Text("Save") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+private fun ChangelogBlock(entry: ChangelogEntry) {
+    val colors = Orion.colors
+    Column(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Version ${entry.version}", style = Orion.type.bodyStrong, color = colors.ink, modifier = Modifier.weight(1f))
+            Text(entry.date, style = Orion.type.typed.copy(fontSize = Orion.type.caption.fontSize), color = colors.inkSecondary)
         }
-    )
+        entry.notes.forEach { note ->
+            Row(Modifier.padding(top = 4.dp)) {
+                Text("•  ", style = Orion.type.caption, color = colors.inkSecondary)
+                Text(note, style = Orion.type.caption, color = colors.inkSecondary, modifier = Modifier.weight(1f))
+            }
+        }
+    }
 }

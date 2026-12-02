@@ -2,7 +2,6 @@ package com.topnotchlock.workorder.pdfgen
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -11,8 +10,9 @@ import android.graphics.pdf.PdfDocument
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import com.topnotchlock.workorder.R
 import com.topnotchlock.workorder.data.ACTION_REQUIRED_ITEMS
+import com.topnotchlock.workorder.data.Company
+import com.topnotchlock.workorder.data.LogoStore
 import com.topnotchlock.workorder.data.WorkOrder
 import java.io.File
 import java.io.FileOutputStream
@@ -30,12 +30,10 @@ object WorkOrderPdfGenerator {
     private const val PAGE_WIDTH = 612
     private const val PAGE_HEIGHT = 792
 
-    private const val DEFAULT_COMPANY_NAME = "TOP NOTCH LOCK"
-    private const val DEFAULT_COMPANY_PHONE = "(800)-381-7033"
-
     private sealed class Block {
         data object Logo : Block()
         data class Title(val text: String) : Block()
+        data class AddressLine(val text: String) : Block()
         data class SectionHeader(val text: String) : Block()
         data class BodyLine(val text: String) : Block()
         data class ChecklistItem(val text: String) : Block()
@@ -61,41 +59,24 @@ object WorkOrderPdfGenerator {
     private const val MIN_SCALE = 0.55f
     private const val SCALE_STEP = 0.04f
 
-    fun generate(context: Context, workOrder: WorkOrder, outputFile: File): File {
-        val logoBitmap = runCatching {
-            BitmapFactory.decodeResource(context.resources, R.drawable.logo_full)
-        }.getOrNull()
-        val logoAspect = if (logoBitmap != null && logoBitmap.width > 0) {
-            logoBitmap.height.toFloat() / logoBitmap.width.toFloat()
-        } else {
-            0.7f
-        }
-
-        val blocks = buildBlocks(workOrder, hasLogo = logoBitmap != null)
+    /**
+     * [company] is the profile the work order is issued under. Its logo prints at the top
+     * and/or as a faded watermark depending on the profile's two switches; with no
+     * profile (or no logo) the header is text only. The header text itself (name, phone,
+     * address) always comes from [workOrder], so per-order edits are respected and
+     * nothing is ever filled in from another company.
+     */
+    fun generate(context: Context, workOrder: WorkOrder, company: Company?, outputFile: File): File {
+        val logoBitmap = LogoStore.load(context, company)
         val document = PdfDocument()
-
-        var scale = 1f
-        var chosen: Pair<Sizes, Float>? = null
-        while (scale >= MIN_SCALE) {
-            val sizes = scaled(BASE_SIZES, scale)
-            val contentWidth = PAGE_WIDTH - 2 * sizes.margin
-            val height = measureTotalHeight(blocks, sizes, contentWidth, logoAspect)
-            val maxHeight = PAGE_HEIGHT - 2 * sizes.margin
-            if (height <= maxHeight) {
-                chosen = sizes to height
-                break
-            }
-            scale -= SCALE_STEP
-        }
-        // Even at the floor scale, render with whatever we've got - better a slightly
-        // tight page than a missing one. This should not happen for realistic content.
-        val finalSizes = chosen?.first ?: scaled(BASE_SIZES, MIN_SCALE)
-
         val page = document.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, 1).create())
-        if (logoBitmap != null) {
-            drawWatermark(page.canvas, logoBitmap, logoAspect)
-        }
-        drawBlocks(page.canvas, blocks, finalSizes, logoBitmap, logoAspect)
+        drawPage(
+            canvas = page.canvas,
+            workOrder = workOrder,
+            logoBitmap = logoBitmap,
+            headerLogo = company?.headerLogo == true,
+            watermark = company?.watermark == true
+        )
         document.finishPage(page)
 
         FileOutputStream(outputFile).use { document.writeTo(it) }
@@ -104,10 +85,64 @@ object WorkOrderPdfGenerator {
         return outputFile
     }
 
+    /**
+     * Draws the whole work order onto [canvas], which must be [PAGE_WIDTH] x [PAGE_HEIGHT]
+     * points (US Letter). Separate from [generate] so the exact page can also be drawn to
+     * a bitmap (tests render it that way).
+     */
+    internal fun drawPage(canvas: Canvas, workOrder: WorkOrder, logoBitmap: Bitmap?, headerLogo: Boolean, watermark: Boolean) {
+        val showHeaderLogo = logoBitmap != null && headerLogo
+        val showWatermark = logoBitmap != null && watermark
+        val logoAspect = if (logoBitmap != null && logoBitmap.width > 0) {
+            logoBitmap.height.toFloat() / logoBitmap.width.toFloat()
+        } else {
+            0.7f
+        }
+
+        val blocks = buildBlocks(workOrder, hasLogo = showHeaderLogo)
+
+        var scale = 1f
+        var chosen: Sizes? = null
+        while (scale >= MIN_SCALE) {
+            val sizes = scaled(BASE_SIZES, scale)
+            val contentWidth = PAGE_WIDTH - 2 * sizes.margin
+            val height = measureTotalHeight(blocks, sizes, contentWidth, logoAspect)
+            val maxHeight = PAGE_HEIGHT - 2 * sizes.margin
+            if (height <= maxHeight) {
+                chosen = sizes
+                break
+            }
+            scale -= SCALE_STEP
+        }
+        // Even at the floor scale, render with whatever we've got - better a slightly
+        // tight page than a missing one. This should not happen for realistic content.
+        val finalSizes = chosen ?: scaled(BASE_SIZES, MIN_SCALE)
+
+        if (showWatermark && logoBitmap != null) {
+            drawWatermark(canvas, logoBitmap, logoAspect)
+        }
+        drawBlocks(canvas, blocks, finalSizes, logoBitmap, logoAspect)
+    }
+
+    /** Height all blocks need at full size; above the printable height means shrink-to-fit kicks in. */
+    internal fun fitsOnOnePage(workOrder: WorkOrder, logoAspect: Float?): Boolean {
+        val blocks = buildBlocks(workOrder, hasLogo = logoAspect != null)
+        val sizes = scaled(BASE_SIZES, MIN_SCALE)
+        return measureTotalHeight(blocks, sizes, PAGE_WIDTH - 2 * sizes.margin, logoAspect ?: 0.7f) <= PAGE_HEIGHT - 2 * sizes.margin
+    }
+
+    internal const val PAGE_WIDTH_PT = PAGE_WIDTH
+    internal const val PAGE_HEIGHT_PT = PAGE_HEIGHT
+
     /** Large, faded copy of the logo centered on the page, behind everything else. */
     private fun drawWatermark(canvas: Canvas, bitmap: Bitmap, aspect: Float) {
-        val width = PAGE_WIDTH * 0.62f
-        val height = width * aspect
+        var width = PAGE_WIDTH * 0.62f
+        var height = width * aspect
+        val maxHeight = PAGE_HEIGHT * 0.5f
+        if (height > maxHeight && aspect > 0f) {
+            height = maxHeight
+            width = height / aspect
+        }
         val left = (PAGE_WIDTH - width) / 2f
         val top = (PAGE_HEIGHT - height) / 2f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply { alpha = 26 }
@@ -116,14 +151,21 @@ object WorkOrderPdfGenerator {
 
     private fun buildBlocks(wo: WorkOrder, hasLogo: Boolean): List<Block> {
         val list = mutableListOf<Block>()
-        val companyName = wo.companyName.ifBlank { DEFAULT_COMPANY_NAME }
-        val companyPhone = wo.companyPhone.ifBlank { DEFAULT_COMPANY_PHONE }
+        // Exactly what's on the work order: no fallback to any other company's details.
+        val headerTitle = listOf(wo.companyName.trim(), wo.companyPhone.trim())
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+        val addressLines = wo.companyAddress.lines().map { it.trim() }.filter { it.isNotEmpty() }
 
         if (hasLogo) {
             list += Block.Logo
             list += Block.Spacer(0.3f)
         }
-        list += Block.Title("$companyName $companyPhone")
+        if (headerTitle.isNotEmpty()) list += Block.Title(headerTitle)
+        if (addressLines.isNotEmpty()) {
+            list += Block.Spacer(0.15f)
+            addressLines.forEach { list += Block.AddressLine(it) }
+        }
         list += Block.Spacer(0.6f)
         list += Block.BodyLine("WORK ORDER #: ${wo.woNumber}    -    DATE: ${wo.date}")
         list += Block.Spacer()
@@ -173,18 +215,34 @@ object WorkOrderPdfGenerator {
         when (block) {
             is Block.Title -> { textSize = sizes.titlePt; isFakeBoldText = true }
             is Block.SectionHeader -> { textSize = sizes.headerPt; isFakeBoldText = true }
+            is Block.AddressLine -> { textSize = sizes.bodyPt * 0.95f; isFakeBoldText = false }
             else -> { textSize = sizes.bodyPt; isFakeBoldText = false }
         }
     }
 
     private fun textOf(block: Block): String = when (block) {
         is Block.Title -> block.text
+        is Block.AddressLine -> block.text
         is Block.SectionHeader -> block.text
         is Block.BodyLine -> block.text
         is Block.ChecklistItem -> block.text
         is Block.RuledLine -> block.label
         is Block.Logo -> ""
         is Block.Spacer -> ""
+    }
+
+    /**
+     * Header logo box: [Sizes.logoWidthPt] wide, but never taller than 80% of that, so a
+     * tall or square uploaded logo can't push the work order off its single page.
+     */
+    private fun logoSize(sizes: Sizes, aspect: Float): Pair<Float, Float> {
+        val maxHeight = sizes.logoWidthPt * 0.8f
+        val naturalHeight = sizes.logoWidthPt * aspect
+        return if (naturalHeight <= maxHeight || aspect <= 0f) {
+            sizes.logoWidthPt to naturalHeight
+        } else {
+            (maxHeight / aspect) to maxHeight
+        }
     }
 
     /** Extra left indent reserved for the hand-drawn checkbox square. */
@@ -199,7 +257,7 @@ object WorkOrderPdfGenerator {
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, effectiveWidth)
             .setLineSpacing(0f, sizes.lineSpacingMult)
             .setIncludePad(false)
-        if (block is Block.Title) builder.setAlignment(Layout.Alignment.ALIGN_CENTER)
+        if (block is Block.Title || block is Block.AddressLine) builder.setAlignment(Layout.Alignment.ALIGN_CENTER)
         return builder.build()
     }
 
@@ -208,7 +266,7 @@ object WorkOrderPdfGenerator {
         val width = contentWidth.toInt().coerceAtLeast(1)
         blocks.forEach { block ->
             total += when (block) {
-                is Block.Logo -> sizes.logoWidthPt * logoAspect
+                is Block.Logo -> logoSize(sizes, logoAspect).second
                 is Block.Spacer -> sizes.sectionGap * block.weight
                 is Block.RuledLine -> layoutFor(block, sizes, width).height.toFloat() + sizes.bodyPt * 0.6f
                 else -> layoutFor(block, sizes, width).height.toFloat()
@@ -230,13 +288,13 @@ object WorkOrderPdfGenerator {
         blocks.forEach { block ->
             when (block) {
                 is Block.Logo -> {
-                    val logoHeight = sizes.logoWidthPt * logoAspect
+                    val (logoWidth, logoHeight) = logoSize(sizes, logoAspect)
                     if (logoBitmap != null) {
-                        val left = (PAGE_WIDTH - sizes.logoWidthPt) / 2f
+                        val left = (PAGE_WIDTH - logoWidth) / 2f
                         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
                         canvas.drawBitmap(
                             logoBitmap, null,
-                            RectF(left, y, left + sizes.logoWidthPt, y + logoHeight),
+                            RectF(left, y, left + logoWidth, y + logoHeight),
                             paint
                         )
                     }

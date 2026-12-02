@@ -3,12 +3,14 @@ package com.topnotchlock.workorder.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface WorkOrderDao {
-    @Insert
+    /** REPLACE so "Undo" after a swipe-delete can put the exact same row (same id) back. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: WorkOrderEntity): Long
 
     @Query("SELECT * FROM work_orders ORDER BY createdAtMillis DESC")

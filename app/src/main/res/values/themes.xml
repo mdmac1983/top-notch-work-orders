@@ -1,7 +1,9 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-    <style name="Theme.TopNotchWorkOrders" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor" tools:targetApi="l">@color/tnl_navy</item>
-        <item name="android:windowLightStatusBar" tools:targetApi="m">false</item>
+<resources>
+    <!-- Edge-to-edge: system bars are transparent and drawn over by the clipboard
+         background (set up in MainActivity with enableEdgeToEdge). The window background
+         matches the board so there is no white flash before the first frame. -->
+    <style name="Theme.TopNotchWorkOrders" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/tnl_board</item>
     </style>
 
     <!-- Launch theme: shown the instant the app icon is tapped, before MainActivity's

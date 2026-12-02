@@ -1,5 +1,6 @@
 package com.topnotchlock.workorder.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 import com.topnotchlock.workorder.data.WorkOrder
@@ -11,6 +12,8 @@ data class WorkOrderEntity(
     val date: String,
     val companyName: String = "",
     val companyPhone: String = "",
+    @ColumnInfo(defaultValue = "") val companyId: String = "",
+    @ColumnInfo(defaultValue = "") val companyAddress: String = "",
     val siteName: String,
     val siteId: String,
     val address: String,
@@ -29,6 +32,8 @@ data class WorkOrderEntity(
         date = date,
         companyName = companyName,
         companyPhone = companyPhone,
+        companyId = companyId,
+        companyAddress = companyAddress,
         siteName = siteName,
         siteId = siteId,
         address = address,
@@ -48,6 +53,8 @@ data class WorkOrderEntity(
                 date = wo.date,
                 companyName = wo.companyName,
                 companyPhone = wo.companyPhone,
+                companyId = wo.companyId,
+                companyAddress = wo.companyAddress,
                 siteName = wo.siteName,
                 siteId = wo.siteId,
                 address = wo.address,
