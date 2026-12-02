@@ -25,8 +25,13 @@ android {
         applicationId = "com.topnotchlock.workorder"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 9
+        versionName = "1.8"
+
+        // Phones and tablets only (no x86 emulator/Chromebook libraries): much smaller APK.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -44,7 +49,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -66,9 +72,33 @@ android {
         compose = true
     }
 
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                it.systemProperty("roborazzi.test.record", "true")
+                // Optional: point Robolectric at a Maven Central mirror (-ProbolectricRepo=<url>)
+                // when Maven Central itself is rate-limited.
+                (project.findProperty("robolectricRepo") as String?)?.let { repo ->
+                    it.systemProperty("robolectric.dependency.repo.url", repo)
+                    it.systemProperty("robolectric.dependency.repo.id", "mirror")
+                }
+                it.maxHeapSize = "2g"
+            }
+        }
+    }
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            // Post-quantum / X.509 lookup tables from PdfBox's crypto dependency (about 4 MB).
+            // Only used for encrypted or signed PDFs, which this app never reads or writes.
+            excludes += "/org/bouncycastle/**"
+        }
+        jniLibs {
+            // Store the OCR library compressed inside the APK: roughly halves the download.
+            useLegacyPackaging = true
         }
     }
 }
@@ -84,6 +114,8 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
+    // Window size classes: phone bottom bar vs tablet rail / side navigation
+    implementation("androidx.compose.material3:material3-window-size-class")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.navigation:navigation-compose:2.8.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.6")
@@ -113,6 +145,14 @@ dependencies {
     // Real org.json implementation for JVM unit tests (Android's own org.json is stubbed out
     // for local unit tests, since it normally only runs on-device).
     testImplementation("org.json:json:20240303")
+    // JVM screenshot + behaviour tests of the Compose UI at phone and tablet sizes
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.26.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.26.0")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.09.03"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.6.1")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.09.03"))

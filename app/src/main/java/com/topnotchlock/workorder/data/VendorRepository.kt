@@ -53,11 +53,12 @@ class VendorRepository(private val context: Context) {
     /** Turns a display name into a safe, unique-enough file id. */
     fun slugify(name: String): String {
         val base = name.trim().lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
-        var candidate = base.ifBlank { "vendor" }
+        val root = base.ifBlank { "vendor" }
+        var candidate = root
         var suffix = 1
         while (File(vendorsDir, "$candidate.json").exists()) {
             suffix += 1
-            candidate = "${base}_$suffix"
+            candidate = "${root}_$suffix"
         }
         return candidate
     }

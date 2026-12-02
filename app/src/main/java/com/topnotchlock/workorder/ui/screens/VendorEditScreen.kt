@@ -1,128 +1,201 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-
 package com.topnotchlock.workorder.ui.screens
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.topnotchlock.workorder.data.VendorTemplate
+import com.topnotchlock.workorder.parsing.FieldExtractionResult
 import com.topnotchlock.workorder.parsing.VendorParser
 import com.topnotchlock.workorder.ui.MainViewModel
+import com.topnotchlock.workorder.ui.components.AdaptiveSheets
+import com.topnotchlock.workorder.ui.components.ClipboardScreen
+import com.topnotchlock.workorder.ui.components.EmptyState
+import com.topnotchlock.workorder.ui.components.ErrorNote
+import com.topnotchlock.workorder.ui.components.FormField
+import com.topnotchlock.workorder.ui.components.Gap
+import com.topnotchlock.workorder.ui.components.LocalSnackbar
+import com.topnotchlock.workorder.ui.components.Note
+import com.topnotchlock.workorder.ui.components.OrionButton
+import com.topnotchlock.workorder.ui.components.OrionButtonStyle
+import com.topnotchlock.workorder.ui.components.PaperRule
+import com.topnotchlock.workorder.ui.components.PaperSheet
+import com.topnotchlock.workorder.ui.components.ScrollBody
+import com.topnotchlock.workorder.ui.components.SectionLabel
+import com.topnotchlock.workorder.ui.components.StampBadge
+import com.topnotchlock.workorder.ui.theme.Orion
+import kotlinx.coroutines.launch
 
 @Composable
 fun VendorEditScreen(viewModel: MainViewModel, vendorId: String, onBack: () -> Unit) {
-    val vendor = remember(vendorId, viewModel.vendors) { viewModel.vendors.firstOrNull { it.id == vendorId } }
-    var jsonText by remember(vendorId) { mutableStateOf(vendor?.toJsonString() ?: "") }
-    var saveError by remember { mutableStateOf<String?>(null) }
-    var testInput by remember { mutableStateOf("") }
-    var testResults by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
+    val vendor = viewModel.vendors.firstOrNull { it.id == vendorId }
+    ClipboardScreen(title = vendor?.name ?: "Vendor", subtitle = "Extraction rules", onBack = onBack) {
+        VendorEditorPane(viewModel, vendorId, onDeleted = onBack)
+    }
+}
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(vendor?.name ?: "Vendor") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-                }
-            }
-        )
-    }) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState())
-                .fillMaxSize()
-        ) {
-            Text(
-                "Each vendor's parsing rules are stored as JSON. Every field needs a " +
-                    "strategy: AFTER_LABEL (grab text after a label like \"Site Name:\"), " +
-                    "BETWEEN_LABELS (grab everything between two labels - good for multi-line " +
-                    "problem descriptions), REGEX (advanced pattern with one capture group), " +
-                    "or STATIC (always use a fixed value).",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(12.dp))
+/**
+ * Rules editor + test bench for one vendor. Used full-screen on phones and as the detail
+ * pane beside the vendor list on wide screens.
+ */
+@Composable
+fun VendorEditorPane(
+    viewModel: MainViewModel,
+    vendorId: String,
+    onDeleted: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = Orion.colors
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    val vendor = viewModel.vendors.firstOrNull { it.id == vendorId }
 
-            OutlinedTextField(
-                value = jsonText,
-                onValueChange = { jsonText = it; saveError = null },
-                label = { Text("Vendor rules (JSON)") },
-                textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                minLines = 14,
-                modifier = Modifier.fillMaxWidth()
-            )
-            saveError?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
+    if (vendor == null) {
+        ScrollBody(modifier) {
+            PaperSheet { EmptyState("Vendor not found", "It may have been deleted. Pick another vendor from the list.") }
+        }
+        return
+    }
 
-            Spacer(Modifier.height(12.dp))
-            Button(
-                onClick = {
-                    try {
-                        val parsed = VendorTemplate.fromJsonString(jsonText)
-                        viewModel.saveVendor(if (parsed.id.isBlank()) parsed.copy(id = vendorId) else parsed)
-                        saveError = null
-                    } catch (e: Exception) {
-                        saveError = "Invalid JSON: ${e.message}"
+    var jsonText by rememberSaveable(vendorId) { mutableStateOf(vendor.toJsonString()) }
+    var saveError by remember(vendorId) { mutableStateOf<String?>(null) }
+    var testInput by rememberSaveable(vendorId) { mutableStateOf("") }
+    var testResults by remember(vendorId) { mutableStateOf<List<FieldExtractionResult>?>(null) }
+    var confirmDelete by remember(vendorId) { mutableStateOf(false) }
+
+    fun parse(): VendorTemplate? = try {
+        saveError = null
+        VendorTemplate.fromJsonString(jsonText).let { if (it.id.isBlank()) it.copy(id = vendorId) else it }
+    } catch (e: Exception) {
+        saveError = "Invalid JSON: ${e.message}"
+        null
+    }
+
+    ScrollBody(modifier) {
+        AdaptiveSheets(
+            sheets = listOf(
+                {
+                    PaperSheet(stacked = true) {
+                        SectionLabel("Vendor rules")
+                        Gap()
+                        Note(
+                            "Each vendor's parsing rules are stored as JSON. Every field needs a strategy: " +
+                                "AFTER_LABEL (grab text after a label like \"Site Name:\"), BETWEEN_LABELS (grab " +
+                                "everything between two labels - good for multi-line problem descriptions), " +
+                                "REGEX (advanced pattern with one capture group), or STATIC (always use a fixed value)."
+                        )
+                        FormField(
+                            label = "Rules (JSON)",
+                            value = jsonText,
+                            onValueChange = { jsonText = it; saveError = null },
+                            singleLine = false,
+                            minLines = 12,
+                            textStyle = Orion.type.typed.copy(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 18.sp)
+                        )
+                        saveError?.let {
+                            Gap()
+                            ErrorNote(it)
+                        }
+                        Gap(10.dp)
+                        OrionButton(
+                            text = "Save vendor rules",
+                            onClick = {
+                                parse()?.let { parsed ->
+                                    // The id is the file name: keep it fixed so Save can't fork a second vendor.
+                                    viewModel.saveVendor(parsed.copy(id = vendorId))
+                                    scope.launch { snackbar.showSnackbar("${parsed.name} rules saved.") }
+                                }
+                            },
+                            icon = Icons.Filled.Save,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Gap()
+                        OrionButton(
+                            text = "Delete vendor",
+                            onClick = { confirmDelete = true },
+                            style = OrionButtonStyle.Destructive,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Save Vendor Rules") }
-
-            Spacer(Modifier.height(24.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-            Text("Test Extraction", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Paste a real (or made-up) sample request below and run the test to see " +
-                    "exactly what each field would come out as, without creating a work order.",
-                style = MaterialTheme.typography.bodySmall
-            )
-            Spacer(Modifier.height(8.dp))
-            OutlinedTextField(
-                value = testInput,
-                onValueChange = { testInput = it },
-                label = { Text("Sample request text") },
-                minLines = 6,
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    val template = try {
-                        VendorTemplate.fromJsonString(jsonText)
-                    } catch (e: Exception) {
-                        saveError = "Invalid JSON: ${e.message}"
-                        null
-                    }
-                    if (template != null) {
-                        testResults = VendorParser.parse(testInput, template).map { result ->
-                            (if (result.matched) result.field.label else "${result.field.label} (NOT FOUND)") to result.value
+                {
+                    PaperSheet {
+                        SectionLabel("Test extraction")
+                        Gap()
+                        Note(
+                            "Paste a real (or made-up) sample request and run the test to see exactly what each " +
+                                "field would come out as, without creating a work order. Uses the rules as typed, saved or not."
+                        )
+                        FormField(
+                            label = "Sample request text",
+                            value = testInput,
+                            onValueChange = { testInput = it },
+                            singleLine = false,
+                            minLines = 5,
+                            placeholder = "Paste a sample request..."
+                        )
+                        Gap(10.dp)
+                        OrionButton(
+                            text = "Run test",
+                            onClick = { parse()?.let { testResults = VendorParser.parse(testInput, it) } },
+                            style = OrionButtonStyle.Secondary,
+                            enabled = testInput.isNotBlank(),
+                            icon = Icons.Filled.PlayArrow,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        testResults?.let { results ->
+                            Gap(12.dp)
+                            results.forEach { result ->
+                                Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
+                                        Text(result.field.label.uppercase(), style = Orion.type.label, color = colors.inkSecondary)
+                                        Text(
+                                            result.value.ifBlank { "(empty)" },
+                                            style = Orion.type.typed,
+                                            color = if (result.matched) colors.ink else colors.inkTertiary
+                                        )
+                                    }
+                                    if (!result.matched) {
+                                        StampBadge("Not found", rotation = 0f, modifier = Modifier.padding(start = 8.dp))
+                                    }
+                                }
+                                PaperRule()
+                            }
                         }
                     }
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Run Test") }
-
-            testResults?.let { results ->
-                Spacer(Modifier.height(12.dp))
-                results.forEach { (label, value) ->
-                    Text("$label: ${value.ifBlank { "(empty)" }}", style = MaterialTheme.typography.bodyMedium)
-                    Spacer(Modifier.height(4.dp))
                 }
-            }
-            Spacer(Modifier.height(32.dp))
-        }
+            ),
+            minColumnWidth = 360.dp,
+            maxColumns = 2
+        )
+    }
+
+    if (confirmDelete) {
+        ConfirmDialog(
+            title = "Delete ${vendor.name}?",
+            body = "Its extraction rules are removed from this device. Work orders already in History are not affected.",
+            confirmLabel = "Delete",
+            onConfirm = {
+                confirmDelete = false
+                viewModel.deleteVendor(vendorId)
+                onDeleted()
+            },
+            onDismiss = { confirmDelete = false }
+        )
     }
 }

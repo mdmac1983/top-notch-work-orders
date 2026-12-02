@@ -1,24 +1,58 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-
 package com.topnotchlock.workorder.ui.screens
 
 import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
-import com.topnotchlock.workorder.data.VendorTemplate
 import com.topnotchlock.workorder.ui.MainViewModel
+import com.topnotchlock.workorder.ui.components.AdaptiveSheets
+import com.topnotchlock.workorder.ui.components.ClipboardScreen
+import com.topnotchlock.workorder.ui.components.ErrorNote
+import com.topnotchlock.workorder.ui.components.FormField
+import com.topnotchlock.workorder.ui.components.FormPicker
+import com.topnotchlock.workorder.ui.components.Gap
+import com.topnotchlock.workorder.ui.components.LocalSnackbar
+import com.topnotchlock.workorder.ui.components.Note
+import com.topnotchlock.workorder.ui.components.OdometerText
+import com.topnotchlock.workorder.ui.components.OrionButton
+import com.topnotchlock.workorder.ui.components.OrionButtonStyle
+import com.topnotchlock.workorder.ui.components.PaperSheet
+import com.topnotchlock.workorder.ui.components.ScrollBody
+import com.topnotchlock.workorder.ui.components.SectionLabel
+import com.topnotchlock.workorder.ui.components.StampBadge
+import com.topnotchlock.workorder.ui.components.TearLine
+import com.topnotchlock.workorder.ui.theme.Orion
+import kotlinx.coroutines.launch
 import java.io.File
 
 private fun newCameraOutputUri(context: Context): Uri {
@@ -30,15 +64,20 @@ private fun newCameraOutputUri(context: Context): Uri {
 @Composable
 fun NewWorkOrderScreen(
     viewModel: MainViewModel,
-    onBack: () -> Unit,
-    onExtracted: () -> Unit
+    onExtracted: () -> Unit,
+    onEditVendor: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val snackbar = LocalSnackbar.current
+    val scope = rememberCoroutineScope()
+    val colors = Orion.colors
     val vendors = viewModel.vendors
-    var selectedVendor by remember { mutableStateOf(vendors.firstOrNull()) }
-    var pastedText by remember { mutableStateOf("") }
+
+    var selectedVendorId by rememberSaveable { mutableStateOf(vendors.firstOrNull()?.id.orEmpty()) }
+    val selectedVendor = vendors.firstOrNull { it.id == selectedVendorId } ?: vendors.firstOrNull()
+    var pastedText by rememberSaveable { mutableStateOf("") }
     var cameraUri by remember { mutableStateOf<Uri?>(null) }
-    var vendorMenuExpanded by remember { mutableStateOf(false) }
+    var showAddVendor by remember { mutableStateOf(false) }
 
     val pickImageLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val vendor = selectedVendor ?: return@rememberLauncherForActivityResult
@@ -63,136 +102,174 @@ fun NewWorkOrderScreen(
         }
     }
 
-    // Auto-load anything shared in from Gmail/Outlook/Screenshots.
-    LaunchedEffect(selectedVendor, viewModel.hasPendingShare()) {
+    // Content shared in from Gmail / Outlook / a screenshot app.
+    LaunchedEffect(selectedVendor?.id, viewModel.hasPendingShare()) {
         val vendor = selectedVendor ?: return@LaunchedEffect
         if (!viewModel.hasPendingShare()) return@LaunchedEffect
-        viewModel.pendingShareText?.let { text ->
-            viewModel.startNewDraft(vendor)
-            viewModel.extractFromPastedText(vendor, text)
-            viewModel.clearPendingShare()
-        }
-        viewModel.pendingShareImageUri?.let { uri ->
-            viewModel.startNewDraft(vendor)
-            viewModel.extractFromImageUri(vendor, uri)
-            viewModel.clearPendingShare()
-        }
-        viewModel.pendingSharePdfUri?.let { uri ->
-            viewModel.startNewDraft(vendor)
-            viewModel.extractFromPdfUri(vendor, uri)
-            viewModel.clearPendingShare()
+        val text = viewModel.pendingShareText
+        val image = viewModel.pendingShareImageUri
+        val pdf = viewModel.pendingSharePdfUri
+        viewModel.clearPendingShare()
+        viewModel.startNewDraft(vendor)
+        when {
+            text != null -> viewModel.extractFromPastedText(vendor, text)
+            image != null -> viewModel.extractFromImageUri(vendor, image)
+            pdf != null -> viewModel.extractFromPdfUri(vendor, pdf)
         }
     }
 
-    LaunchedEffect(viewModel.isBusy, viewModel.rawExtractedText) {
-        if (!viewModel.isBusy && viewModel.rawExtractedText.isNotBlank()) {
+    // Move on to Review as soon as a read starts; Review shows the fields shimmering in.
+    var handledToken by rememberSaveable { mutableIntStateOf(viewModel.extractionToken) }
+    LaunchedEffect(viewModel.extractionToken) {
+        if (viewModel.extractionToken != handledToken) {
+            handledToken = viewModel.extractionToken
+            pastedText = ""
             onExtracted()
         }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("New Work Order") },
-            navigationIcon = {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+    val defaultCompany = viewModel.companyById(viewModel.defaultCompanyId)
+
+    ClipboardScreen(title = "New Work Order") {
+        ScrollBody {
+            AdaptiveSheets(
+                sheets = listOf(
+                    {
+                        PaperSheet(stacked = true) {
+                            SectionLabel("1. Choose the vendor")
+                            Gap()
+                            FormPicker(
+                                label = "Vendor",
+                                value = selectedVendor?.name.orEmpty(),
+                                placeholder = "No vendors yet - add one"
+                            ) { close ->
+                                vendors.forEach { vendor ->
+                                    DropdownMenuItem(
+                                        text = { Text(vendor.name, style = Orion.type.body, color = colors.ink) },
+                                        onClick = {
+                                            selectedVendorId = vendor.id
+                                            close()
+                                        }
+                                    )
+                                }
+                                HorizontalDivider(color = colors.rule)
+                                DropdownMenuItem(
+                                    leadingIcon = { Icon(Icons.Filled.Add, contentDescription = null, tint = colors.accent) },
+                                    text = { Text("Add vendor", style = Orion.type.bodyStrong, color = colors.accent) },
+                                    onClick = {
+                                        close()
+                                        showAddVendor = true
+                                    }
+                                )
+                            }
+                            Gap(10.dp)
+                            TearLine()
+                            Gap(10.dp)
+                            Text("NEXT WORK ORDER #", style = Orion.type.label, color = colors.inkSecondary)
+                            OdometerText(viewModel.nextWoNumberPreview)
+                            Gap()
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("PRINTS UNDER", style = Orion.type.label, color = colors.inkSecondary)
+                                    Text(
+                                        defaultCompany?.name ?: "No company profile",
+                                        style = Orion.type.bodyStrong,
+                                        color = colors.ink
+                                    )
+                                    Note(defaultCompany?.summary() ?: "Add one in Settings > Company profiles")
+                                }
+                                if (defaultCompany != null) StampBadge("Default", color = colors.accent, modifier = Modifier.padding(start = 8.dp))
+                            }
+                            Gap(4.dp)
+                            Note("You can switch the company profile on the next screen.")
+                        }
+                    },
+                    {
+                        PaperSheet {
+                            SectionLabel("2. Bring in their request")
+                            Gap()
+                            FormField(
+                                label = "Paste the email text here",
+                                value = pastedText,
+                                onValueChange = { pastedText = it },
+                                singleLine = false,
+                                minLines = 5,
+                                placeholder = "Paste the dispatch email..."
+                            )
+                            Gap()
+                            OrionButton(
+                                text = "Extract from pasted text",
+                                onClick = {
+                                    val vendor = selectedVendor ?: return@OrionButton
+                                    viewModel.startNewDraft(vendor)
+                                    viewModel.extractFromPastedText(vendor, pastedText)
+                                },
+                                enabled = selectedVendor != null && pastedText.isNotBlank(),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Gap(14.dp)
+                            TearLine()
+                            Gap(14.dp)
+                            Note("Or read it straight from a file or the camera:")
+                            Gap()
+                            val enabled = selectedVendor != null && !viewModel.isBusy
+                            val importButtons: List<@Composable (Modifier) -> Unit> = listOf(
+                                { m ->
+                                    OrionButton("Import screenshot", { pickImageLauncher.launch("image/*") }, m, OrionButtonStyle.Secondary, enabled, icon = Icons.Filled.Image)
+                                },
+                                { m ->
+                                    OrionButton("Import PDF", { pickPdfLauncher.launch(arrayOf("application/pdf")) }, m, OrionButtonStyle.Secondary, enabled, icon = Icons.Filled.PictureAsPdf)
+                                },
+                                { m ->
+                                    OrionButton(
+                                        "Take a photo",
+                                        {
+                                            val uri = newCameraOutputUri(context)
+                                            cameraUri = uri
+                                            takePhotoLauncher.launch(uri)
+                                        },
+                                        m, OrionButtonStyle.Secondary, enabled, icon = Icons.Filled.PhotoCamera
+                                    )
+                                }
+                            )
+                            // Side by side only when the sheet is wide enough for three readable
+                            // buttons; otherwise full-width and stacked.
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                if (maxWidth < 520.dp) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        importButtons.forEach { it(Modifier.fillMaxWidth()) }
+                                    }
+                                } else {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        importButtons.forEach { it(Modifier.weight(1f)) }
+                                    }
+                                }
+                            }
+                            viewModel.lastError?.let { error ->
+                                Gap(12.dp)
+                                ErrorNote(error)
+                            }
+                        }
+                    }
+                ),
+                minColumnWidth = 360.dp,
+                maxColumns = 2
+            )
+        }
+    }
+
+    if (showAddVendor) {
+        AddVendorDialog(
+            onDismiss = { showAddVendor = false },
+            onCreate = { name ->
+                val created = viewModel.addVendor(name)
+                selectedVendorId = created.id
+                showAddVendor = false
+                scope.launch {
+                    val result = snackbar.showSnackbar("${created.name} added with generic rules.", actionLabel = "Edit rules")
+                    if (result == SnackbarResult.ActionPerformed) onEditVendor(created.id)
                 }
             }
         )
-    }) { padding ->
-        Column(
-            modifier = Modifier
-                .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState())
-                .fillMaxSize()
-        ) {
-            Text("1. Choose the vendor", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            ExposedDropdownMenuBox(expanded = vendorMenuExpanded, onExpandedChange = { vendorMenuExpanded = it }) {
-                OutlinedTextField(
-                    value = selectedVendor?.name ?: "No vendors yet - add one first",
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier
-                        .menuAnchor()
-                        .fillMaxWidth(),
-                    label = { Text("Vendor") }
-                )
-                ExposedDropdownMenu(expanded = vendorMenuExpanded, onDismissRequest = { vendorMenuExpanded = false }) {
-                    vendors.forEach { vendor ->
-                        DropdownMenuItem(text = { Text(vendor.name) }, onClick = {
-                            selectedVendor = vendor
-                            vendorMenuExpanded = false
-                        })
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(24.dp))
-            Text("2. Bring in their request", style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = pastedText,
-                onValueChange = { pastedText = it },
-                label = { Text("Paste the email text here") },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 140.dp)
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    val vendor = selectedVendor ?: return@Button
-                    viewModel.startNewDraft(vendor)
-                    viewModel.extractFromPastedText(vendor, pastedText)
-                },
-                enabled = selectedVendor != null && pastedText.isNotBlank(),
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Extract from pasted text") }
-
-            Spacer(Modifier.height(16.dp))
-            HorizontalDivider()
-            Spacer(Modifier.height(16.dp))
-
-            Row(modifier = Modifier.fillMaxWidth()) {
-                OutlinedButton(
-                    onClick = { pickImageLauncher.launch("image/*") },
-                    enabled = selectedVendor != null,
-                    modifier = Modifier.weight(1f)
-                ) { Text("Import Screenshot") }
-                Spacer(Modifier.width(8.dp))
-                OutlinedButton(
-                    onClick = { pickPdfLauncher.launch(arrayOf("application/pdf")) },
-                    enabled = selectedVendor != null,
-                    modifier = Modifier.weight(1f)
-                ) { Text("Import PDF") }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    val uri = newCameraOutputUri(context)
-                    cameraUri = uri
-                    takePhotoLauncher.launch(uri)
-                },
-                enabled = selectedVendor != null,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Take a Photo of the Request") }
-
-            if (viewModel.isBusy) {
-                Spacer(Modifier.height(24.dp))
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("Reading text...")
-                }
-            }
-
-            viewModel.lastError?.let { error ->
-                Spacer(Modifier.height(16.dp))
-                Text(error, color = MaterialTheme.colorScheme.error)
-            }
-        }
     }
 }

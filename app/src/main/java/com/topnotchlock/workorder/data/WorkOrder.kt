@@ -9,8 +9,12 @@ package com.topnotchlock.workorder.data
 data class WorkOrder(
     val woNumber: String = "",
     val date: String = "",
+    /** Id of the company profile this order prints under (blank on orders from before v1.8). */
+    val companyId: String = "",
     val companyName: String = "",
     val companyPhone: String = "",
+    /** Company mailing address printed under the header name, one line per row. */
+    val companyAddress: String = "",
     val siteName: String = "",
     val siteId: String = "",
     val address: String = "",
